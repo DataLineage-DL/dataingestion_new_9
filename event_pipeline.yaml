@@ -1,0 +1,179 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Teaching demo - event driven pipeline
+  EventBridge (schedule) -> PreProcessing Lambda -> Glue job
+  Glue job finished -> EventBridge -> SNS -> SQS -> PostProcessing Lambda
+
+Parameters:
+  GlueJobName:
+    Type: String
+    Description: Name of an EXISTING Glue job (for example member-assessment-etl-dev)
+  Schedule:
+    Type: String
+    Default: rate(1 day)
+    Description: How often to trigger the pipeline
+
+Resources:
+
+  # ---------- 1. One IAM role shared by both Lambdas (kept simple for class) ----------
+  LambdaRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole      # write logs
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaSQSQueueExecutionRole   # read SQS
+      Policies:
+        - PolicyName: start-glue-job
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: glue:StartJobRun
+                Resource: !Sub arn:aws:glue:${AWS::Region}:${AWS::AccountId}:job/${GlueJobName}
+
+  # ---------- 2. PreProcessing Lambda: starts the Glue job ----------
+  PreProcessingLambda:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: pre-processing-lambda
+      Runtime: python3.12
+      Handler: index.handler
+      Role: !GetAtt LambdaRole.Arn
+      Timeout: 30
+      Environment:
+        Variables:
+          GLUE_JOB_NAME: !Ref GlueJobName
+      Code:
+        ZipFile: |
+          import os, boto3
+          glue = boto3.client("glue")
+
+          def handler(event, context):
+              print("Pre-processing started. Event:", event)
+              run = glue.start_job_run(JobName=os.environ["GLUE_JOB_NAME"])
+              print("Glue job started, run id:", run["JobRunId"])
+              return {"JobRunId": run["JobRunId"]}
+
+  # ---------- 3. EventBridge rule #1: schedule -> PreProcessing Lambda ----------
+  ScheduleRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: pipeline-schedule
+      ScheduleExpression: !Ref Schedule
+      State: ENABLED
+      Targets:
+        - Id: pre-processing
+          Arn: !GetAtt PreProcessingLambda.Arn
+
+  AllowEventBridgeToCallLambda:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref PreProcessingLambda
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt ScheduleRule.Arn
+
+  # ---------- 4. SNS topic + SQS queue ----------
+  PipelineTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: pipeline-topic
+
+  PipelineQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: pipeline-queue
+      VisibilityTimeout: 60        # must be >= Lambda timeout (30s)
+
+  # SNS -> SQS subscription (queue receives every message published to the topic)
+  QueueSubscription:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref PipelineTopic
+      Protocol: sqs
+      Endpoint: !GetAtt PipelineQueue.Arn
+      RawMessageDelivery: true
+
+  # Permission: let SNS write into the queue
+  QueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues: [!Ref PipelineQueue]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: sns.amazonaws.com }
+            Action: sqs:SendMessage
+            Resource: !GetAtt PipelineQueue.Arn
+            Condition:
+              ArnEquals: { 'aws:SourceArn': !Ref PipelineTopic }
+
+  # Permission: let EventBridge publish to the topic
+  TopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref PipelineTopic]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: events.amazonaws.com }
+            Action: sns:Publish
+            Resource: !Ref PipelineTopic
+
+  # ---------- 5. EventBridge rule #2: Glue job finished -> SNS ----------
+  GlueDoneRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: glue-job-finished
+      EventPattern:
+        source: [aws.glue]
+        detail-type: [Glue Job State Change]
+        detail:
+          jobName: [!Ref GlueJobName]
+          state: [SUCCEEDED, FAILED]
+      State: ENABLED
+      Targets:
+        - Id: to-sns
+          Arn: !Ref PipelineTopic
+
+  # ---------- 6. PostProcessing Lambda: triggered by SQS ----------
+  PostProcessingLambda:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: post-processing-lambda
+      Runtime: python3.12
+      Handler: index.handler
+      Role: !GetAtt LambdaRole.Arn
+      Timeout: 30
+      Code:
+        ZipFile: |
+          import json
+
+          def handler(event, context):
+              for record in event["Records"]:
+                  msg = json.loads(record["body"])
+                  d = msg.get("detail", {})
+                  print("Glue job:", d.get("jobName"), "| state:", d.get("state"))
+                  # put your post-processing logic here
+              return "done"
+
+  SqsToLambda:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      EventSourceArn: !GetAtt PipelineQueue.Arn
+      FunctionName: !Ref PostProcessingLambda
+      BatchSize: 5
+
+Outputs:
+  TopicArn:
+    Value: !Ref PipelineTopic
+  QueueUrl:
+    Value: !Ref PipelineQueue
