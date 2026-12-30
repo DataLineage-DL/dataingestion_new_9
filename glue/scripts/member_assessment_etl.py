@@ -32,6 +32,7 @@ def read(table):
 def latest(df, order_cols):
     """Keep one row per member_id (first by order_cols)."""
     w = Window.partitionBy("member_id").orderBy(*order_cols)
+    print(w)
     return df.withColumn("rn", F.row_number().over(w)).filter("rn = 1").drop("rn")
 
 

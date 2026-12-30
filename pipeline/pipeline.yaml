@@ -104,7 +104,7 @@ Resources:
                 Action: [codebuild:StartBuild, codebuild:BatchGetBuilds]
                 Resource: !GetAtt BuildProject.Arn
               - Effect: Allow
-                Action: codestar-connections:UseConnection
+                Action: [codestar-connections:UseConnection, codeconnections:UseConnection]
                 Resource: !Ref ConnectionArn
               - Effect: Allow
                 Action: cloudformation:*

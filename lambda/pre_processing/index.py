@@ -9,4 +9,5 @@ def handler(event, context):
     print("Pre-processing started. Event:", event)
     run = glue.start_job_run(JobName=os.environ["GLUE_JOB_NAME"])
     print("Glue job started, run id:", run["JobRunId"])
+    print('im preprocessing')
     return {"JobRunId": run["JobRunId"]}
