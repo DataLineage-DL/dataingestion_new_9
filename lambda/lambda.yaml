@@ -1,0 +1,72 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Two Lambdas - pre-processing (starts Glue) and post-processing (reads SQS)
+
+Parameters:
+  ProjectName:
+    Type: String
+  GlueJobName:
+    Type: String
+  QueueArn:
+    Type: String
+
+Resources:
+  # One shared role, to keep the class demo simple
+  LambdaRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole      # logs
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaSQSQueueExecutionRole   # read SQS
+      Policies:
+        - PolicyName: start-glue-job
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: glue:StartJobRun
+                Resource: !Sub arn:aws:glue:${AWS::Region}:${AWS::AccountId}:job/${GlueJobName}
+
+  PreProcessingLambda:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub '${ProjectName}-pre-processing'
+      Runtime: python3.12
+      Handler: index.handler
+      Role: !GetAtt LambdaRole.Arn
+      Timeout: 30
+      Environment:
+        Variables:
+          GLUE_JOB_NAME: !Ref GlueJobName
+      Code: pre_processing/        # folder is zipped and uploaded by "package"
+
+  PostProcessingLambda:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub '${ProjectName}-post-processing'
+      Runtime: python3.12
+      Handler: index.handler
+      Role: !GetAtt LambdaRole.Arn
+      Timeout: 30
+      Code: post_processing/
+
+  # SQS -> PostProcessing Lambda
+  SqsToLambda:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      EventSourceArn: !Ref QueueArn
+      FunctionName: !Ref PostProcessingLambda
+      BatchSize: 5
+
+Outputs:
+  PreLambdaArn:
+    Value: !GetAtt PreProcessingLambda.Arn
+  PreLambdaName:
+    Value: !Ref PreProcessingLambda
+  PostLambdaName:
+    Value: !Ref PostProcessingLambda

@@ -1,0 +1,14 @@
+version: 0.2
+# CodeBuild runs these steps. ARTIFACT_BUCKET is set by pipeline/pipeline.yaml
+
+phases:
+  build:
+    commands:
+      # 1. check every small template is valid
+      - for f in sns/sns.yaml sqs/sqs.yaml glue/glue.yaml lambda/lambda.yaml event/events.yaml; do echo "validating $f"; aws cloudformation validate-template --template-body file://$f > /dev/null; done
+      # 2. zip lambda code + upload glue script, rewrite paths -> packaged.yaml
+      - aws cloudformation package --template-file main.yaml --s3-bucket $ARTIFACT_BUCKET --s3-prefix package --output-template-file packaged.yaml
+
+artifacts:
+  files:
+    - packaged.yaml

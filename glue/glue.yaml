@@ -1,0 +1,51 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Glue job (member assessment ETL) + S3 data bucket + IAM role (dev/POC)
+
+Parameters:
+  ProjectName:
+    Type: String
+
+Resources:
+  # One bucket holds source CSVs, target parquet and the glue temp folder
+  DataBucket:
+    Type: AWS::S3::Bucket
+
+  GlueRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: glue.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSGlueServiceRole
+        - arn:aws:iam::aws:policy/AmazonS3FullAccess   # POC only - tighten later
+
+  GlueJob:
+    Type: AWS::Glue::Job
+    Properties:
+      Name: !Sub '${ProjectName}-member-assessment-etl'
+      Role: !GetAtt GlueRole.Arn
+      GlueVersion: '4.0'
+      WorkerType: G.1X
+      NumberOfWorkers: 2
+      Timeout: 30
+      MaxRetries: 0
+      Command:
+        Name: glueetl
+        PythonVersion: '3'
+        # "aws cloudformation package" uploads this file to S3 and fixes the path
+        ScriptLocation: scripts/member_assessment_etl.py
+      DefaultArguments:
+        '--job-language': python
+        '--TempDir': !Sub 's3://${DataBucket}/temp/'
+        '--bucket': !Ref DataBucket
+        '--enable-continuous-cloudwatch-log': 'true'
+
+Outputs:
+  GlueJobName:
+    Value: !Ref GlueJob
+  DataBucket:
+    Value: !Ref DataBucket

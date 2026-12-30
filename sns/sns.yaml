@@ -1,0 +1,29 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: SNS topic - receives "Glue job finished" messages from EventBridge
+
+Parameters:
+  ProjectName:
+    Type: String
+
+Resources:
+  PipelineTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub '${ProjectName}-topic'
+
+  # Permission: let EventBridge publish to this topic
+  TopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref PipelineTopic]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: events.amazonaws.com }
+            Action: sns:Publish
+            Resource: !Ref PipelineTopic
+
+Outputs:
+  TopicArn:
+    Value: !Ref PipelineTopic

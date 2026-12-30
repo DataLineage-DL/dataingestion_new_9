@@ -1,0 +1,53 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: EventBridge - schedule starts PreProcessing Lambda, Glue "finished" event goes to SNS
+
+Parameters:
+  ProjectName:
+    Type: String
+  Schedule:
+    Type: String
+  PreLambdaArn:
+    Type: String
+  PreLambdaName:
+    Type: String
+  TopicArn:
+    Type: String
+  GlueJobName:
+    Type: String
+
+Resources:
+  # Rule 1: every day -> PreProcessing Lambda
+  ScheduleRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub '${ProjectName}-schedule'
+      ScheduleExpression: !Ref Schedule
+      State: ENABLED
+      Targets:
+        - Id: pre-processing
+          Arn: !Ref PreLambdaArn
+
+  # Permission: let EventBridge call the Lambda
+  AllowEventBridge:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref PreLambdaName
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt ScheduleRule.Arn
+
+  # Rule 2: Glue job finished (success or fail) -> SNS topic
+  GlueFinishedRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub '${ProjectName}-glue-finished'
+      EventPattern:
+        source: [aws.glue]
+        detail-type: [Glue Job State Change]
+        detail:
+          jobName: [!Ref GlueJobName]
+          state: [SUCCEEDED, FAILED]
+      State: ENABLED
+      Targets:
+        - Id: to-sns
+          Arn: !Ref TopicArn

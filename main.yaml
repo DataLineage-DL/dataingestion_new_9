@@ -1,0 +1,69 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Main stack - creates SNS, SQS, Glue, Lambda and EventBridge as nested stacks
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: eventpipeline-dev
+    MaxLength: 30
+    AllowedPattern: '[a-z0-9-]+'
+    Description: Prefix for every resource name. Change it to create a completely new copy of the stack.
+  Schedule:
+    Type: String
+    Default: rate(1 day)
+    Description: How often EventBridge starts the pipeline
+
+Resources:
+  SnsStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: sns/sns.yaml
+      Parameters:
+        ProjectName: !Ref ProjectName
+
+  SqsStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: sqs/sqs.yaml
+      Parameters:
+        ProjectName: !Ref ProjectName
+        TopicArn: !GetAtt SnsStack.Outputs.TopicArn
+
+  GlueStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: glue/glue.yaml
+      Parameters:
+        ProjectName: !Ref ProjectName
+
+  LambdaStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: lambda/lambda.yaml
+      Parameters:
+        ProjectName: !Ref ProjectName
+        GlueJobName: !GetAtt GlueStack.Outputs.GlueJobName
+        QueueArn: !GetAtt SqsStack.Outputs.QueueArn
+
+  EventStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: event/events.yaml
+      Parameters:
+        ProjectName: !Ref ProjectName
+        Schedule: !Ref Schedule
+        PreLambdaArn: !GetAtt LambdaStack.Outputs.PreLambdaArn
+        PreLambdaName: !GetAtt LambdaStack.Outputs.PreLambdaName
+        TopicArn: !GetAtt SnsStack.Outputs.TopicArn
+        GlueJobName: !GetAtt GlueStack.Outputs.GlueJobName
+
+Outputs:
+  DataBucket:
+    Description: Upload sample_data/ here (s3://BUCKET/source/...)
+    Value: !GetAtt GlueStack.Outputs.DataBucket
+  GlueJobName:
+    Value: !GetAtt GlueStack.Outputs.GlueJobName
+  PreProcessingLambda:
+    Value: !GetAtt LambdaStack.Outputs.PreLambdaName
+  PostProcessingLambda:
+    Value: !GetAtt LambdaStack.Outputs.PostLambdaName

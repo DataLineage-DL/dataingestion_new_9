@@ -1,0 +1,5 @@
+plan_id,plan_name,plan_type,active_flag
+PLN001,Gold HMO,HMO,Y
+PLN002,Silver PPO,PPO,Y
+PLN003,Medicare Advantage,MEDICARE,Y
+PLN004,State Medicaid,MEDICAID,Y

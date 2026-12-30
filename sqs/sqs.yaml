@@ -1,0 +1,43 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: SQS queue - subscribed to the SNS topic, read by the post-processing Lambda
+
+Parameters:
+  ProjectName:
+    Type: String
+  TopicArn:
+    Type: String
+
+Resources:
+  PipelineQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub '${ProjectName}-queue'
+      VisibilityTimeout: 60        # must be >= Lambda timeout (30s)
+
+  # SNS -> SQS: every message published to the topic lands in the queue
+  QueueSubscription:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref TopicArn
+      Protocol: sqs
+      Endpoint: !GetAtt PipelineQueue.Arn
+      RawMessageDelivery: true
+
+  # Permission: let SNS write into this queue
+  QueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues: [!Ref PipelineQueue]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: sns.amazonaws.com }
+            Action: sqs:SendMessage
+            Resource: !GetAtt PipelineQueue.Arn
+            Condition:
+              ArnEquals: { 'aws:SourceArn': !Ref TopicArn }
+
+Outputs:
+  QueueArn:
+    Value: !GetAtt PipelineQueue.Arn
